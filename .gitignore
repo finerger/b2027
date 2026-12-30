@@ -1,0 +1,4 @@
+# nezašifrovaný obsah nikdy nenahrávat
+/data.js
+/media/
+__pycache__/
