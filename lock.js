@@ -3,7 +3,7 @@
 {
 const app = document.getElementById('app');
 const STORE = 'autoskola-b-klic', ITER = 600000;
-const get = async f => { const r = await fetch('enc/' + f); if (!r.ok) throw new Error('net'); return new Uint8Array(await r.arrayBuffer()); };
+const get = async f => { const r = await fetch('enc/' + f, f === 'key.enc' ? {cache: 'no-cache'} : {}); if (!r.ok) throw new Error('net'); return new Uint8Array(await r.arrayBuffer()); };
 const dec = (key, b) => crypto.subtle.decrypt({name: 'AES-GCM', iv: b.subarray(0, 12)}, key, b.subarray(12));
 const importKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
 const store = { // paměť prohlížeče může být vypnutá
@@ -15,9 +15,9 @@ async function derive(password, salt) {
   const base = await crypto.subtle.importKey('raw', p, 'PBKDF2', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER}, base, 256));
 }
-async function unlock(raw, file) {
-  const key = await importKey(raw);
-  const zip = await dec(key, file.subarray(16)); // vyhodí chybu při špatném hesle
+async function unlock(raw, {lock, file}) {
+  const key = await importKey(await dec(await importKey(raw), lock.subarray(16))); // vyhodí chybu při špatném hesle
+  const zip = await dec(key, file);
   const data = await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
   startApp(data, async name => URL.createObjectURL(new Blob([await dec(key, await get(name + '.enc'))], {type: name.endsWith('.mp4') ? 'video/mp4' : 'image/avif'})),
     () => { store.set(null); location.hash = ''; location.reload(); });
@@ -32,7 +32,7 @@ function login(file) {
   form.addEventListener('submit', async e => {
     e.preventDefault(); btn.disabled = true; btn.textContent = 'Odemykám…'; msg.textContent = '';
     try {
-      const raw = await derive(pw.value, file.subarray(0, 16)), keep = form.querySelector('#keep').checked;
+      const raw = await derive(pw.value, file.lock.subarray(0, 16)), keep = form.querySelector('#keep').checked;
       await unlock(raw, file);
       if (keep) store.set(btoa(String.fromCharCode(...raw)));
     } catch (err) {
@@ -43,7 +43,7 @@ function login(file) {
 }
 (async () => {
   let file;
-  try { file = await get('data.enc'); } catch { app.innerHTML = '<p class="wrap">Aplikaci se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku.</p>'; return; }
+  try { const [lock, data] = await Promise.all([get('key.enc'), get('data.enc')]); file = {lock, file: data}; } catch { app.innerHTML = '<p class="wrap">Aplikaci se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku.</p>'; return; }
   const saved = store.get();
   if (saved) try { return await unlock(Uint8Array.from(atob(saved), c => c.charCodeAt(0)), file); } catch { store.set(null); }
   login(file);
